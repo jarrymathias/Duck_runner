@@ -11,6 +11,7 @@ images/           board picture, and the Duck Runner logo (transparent PNG)
 server.js         web server + JSON API (accounts, rooms)
 server/           accounts.js (passwords, sessions), rooms.js (codes, room actions, timer, chat),
                   stats.js (adaptive questions, end-of-game report),
+                  answers.js (the /answers revision page),
                   db.js (PostgreSQL), logic.js (loads the rules from index.html)
 docs/             rules of the board game version: rules.html and the printable duck-runner-rules.pdf
 tests.js          game rule tests
@@ -40,6 +41,8 @@ Opening `index.html` directly by double-clicking no longer works: the game needs
 Every push to `main` deploys again. On the free plan the server sleeps after 15 minutes without visitors: the first visit after that takes about a minute to load.
 
 ## Play
+
+The home page shows the Duck Runner logo with two buttons: **Play** and **Game rules**. The rules screen sums up how to play and links to the **Answers** page (`/answers`): every question with its correct answer and explanation, grouped by theme, with theme filters and a search field. Use it to revise before or after a game.
 
 1. **Create an account** (username and password) or log in. Passwords are stored hashed (scrypt), and sessions last 30 days.
 2. **Create a game.** You get a 6-character code with letters and digits, such as `K7P2XM`. Codes never use 0, O, 1, I or L, so they are easy to read aloud. Give yours to your friends.
@@ -94,7 +97,7 @@ In `index.html`, find `const QUESTIONS = [` at the top of the `game-logic` scrip
 - `a`: the index of the correct option, counting from 0.
 - `e`: the explanation shown after the player answers.
 
-You can add or remove questions. The draw pile adjusts to however many there are, and no question comes back until all the others have been used. Run `node tests.js` afterwards: the first test expects exactly 50 questions, so update it if you change the count.
+You can add or remove questions. The draw pile adjusts to however many there are, and no question comes back until all the others have been used. The `/answers` page is built from the same list, so it updates by itself. Run `node tests.js` afterwards: the first test expects exactly 50 questions, so update it if you change the count.
 
 ## Edit the special squares
 
@@ -129,6 +132,6 @@ The styles are in `style.css`. `index.html` contains two scripts:
 1. **`game-logic`:** the data and the pure rule functions: `computeMove`, `resolveLanding`, `drawCard`, `playRoll`, `answerQuestion`, `advanceTurn` and `ranking`. This script never touches the page; each function takes a state and returns a new one. The server runs this script to decide what happens.
 2. **UI:** the account, lobby and waiting-room screens, plus the board, animations, modals, toasts and history. It sends actions (roll, answer, start, leave) to the server and polls the room every second. The server answers with numbered events, which the UI replays as animations.
 
-On the server, `server/rooms.js` holds every room action as a pure function, which makes them easy to test. `server/db.js` runs each action inside a transaction that locks the room's row, so when two players click at the same time, the server handles one click and then the other. Rooms that nobody has touched for 7 days are deleted.
+On the server, `server/answers.js` builds the `/answers` page from `QUESTIONS`. `server/rooms.js` holds every room action as a pure function, which makes them easy to test. `server/db.js` runs each action inside a transaction that locks the room's row, so when two players click at the same time, the server handles one click and then the other. Rooms that nobody has touched for 7 days are deleted.
 
 The board is a picture (`images/board.jpg`) with the pawns drawn on top of it; see "Change the board picture" above.
