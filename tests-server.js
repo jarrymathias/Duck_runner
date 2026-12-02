@@ -1,9 +1,9 @@
 /*
  * Server tests — run with:  node tests-server.js   (or npm test)
  *
- * 1. Accounts and rooms as pure functions.
+ * 1. Player names and rooms as pure functions.
  * 2. The real HTTP server against an in-memory PostgreSQL (pg-mem), so no
- *    Neon database is needed: two players register, meet with a code and play.
+ *    Neon database is needed: two players type a name, meet with a code and play.
  */
 'use strict';
 const assert = require('assert');
@@ -19,24 +19,15 @@ async function test(name, fn) {
 const throwsStatus = (fn, status) => assert.throws(fn, (e) => e.status === status);
 
 (async () => {
-  console.log('Accounts');
-  await test('passwords are hashed with a salt and verified', async () => {
-    const h1 = await accounts.hashPassword('secret123');
-    const h2 = await accounts.hashPassword('secret123');
-    assert.notStrictEqual(h1, h2);
-    assert.ok(!h1.includes('secret123'));
-    assert.ok(await accounts.verifyPassword('secret123', h1));
-    assert.ok(!(await accounts.verifyPassword('secret124', h1)));
-    assert.ok(!(await accounts.verifyPassword('x', 'garbage')));
-  });
-  await test('username and password rules', () => {
-    assert.strictEqual(accounts.checkCredentials('Alice_01', 'abcdef'), null);
-    assert.strictEqual(accounts.checkCredentials('Élodie', 'abcdef'), null);
-    assert.ok(accounts.checkCredentials('ab', 'abcdef'));
-    assert.ok(accounts.checkCredentials('bad name', 'abcdef'));
-    assert.ok(accounts.checkCredentials('<script>', 'abcdef'));
-    assert.ok(accounts.checkCredentials('alice', '12345'));
-    assert.ok(accounts.checkCredentials(42, 'abcdef'));
+  console.log('Player names');
+  await test('name rules', () => {
+    assert.strictEqual(accounts.cleanName('Alice_01'), 'Alice_01');
+    assert.strictEqual(accounts.cleanName('  Élodie   Martin '), 'Élodie Martin');
+    assert.strictEqual(accounts.cleanName("O'Neil"), "O'Neil");
+    assert.strictEqual(accounts.cleanName('a'), null);
+    assert.strictEqual(accounts.cleanName('x'.repeat(21)), null);
+    assert.strictEqual(accounts.cleanName('<script>'), null);
+    assert.strictEqual(accounts.cleanName(42), null);
   });
 
   console.log('Room codes');
@@ -76,6 +67,14 @@ const throwsStatus = (fn, status) => assert.throws(fn, (e) => e.status === statu
     assert.deepStrictEqual(r.seats.map((s) => s.username), ['alice', 'bob']);
     for (let i = 3; i <= 6; i++) r = rooms.joinRoom(r, { id: i + 10, username: 'p' + i });
     throwsStatus(() => rooms.joinRoom(r, carol), 409);
+  });
+  await test('two players cannot share a name in one game; a rejoin takes the new name', () => {
+    let r = rooms.joinRoom(rooms.createRoom('K7P2XM', alice), bob);
+    throwsStatus(() => rooms.joinRoom(r, { id: 9, username: 'ALICE' }), 409);
+    r = rooms.joinRoom(r, { id: 2, username: 'Bobby' });
+    assert.deepStrictEqual(r.seats.map((s) => s.username), ['alice', 'Bobby']);
+    r = rooms.joinRoom(r, { id: 2, username: 'Alice' }); // taken: keeps the old name
+    assert.deepStrictEqual(r.seats.map((s) => s.username), ['alice', 'Bobby']);
   });
   await test('only the host starts; nobody joins after the start', () => {
     let r = rooms.joinRoom(rooms.createRoom('K7P2XM', alice), bob);
@@ -338,27 +337,27 @@ const throwsStatus = (fn, status) => assert.throws(fn, (e) => e.status === statu
         assert.strictEqual(r.status, 404, p);
       }
     });
-    await test('register, log in, wrong password, duplicate name', async () => {
-      let r = await A('POST', '/api/register', { username: 'Alice', password: 'wonderland' });
+    await test('a player is just a name: no account, no password', async () => {
+      let r = await A('POST', '/api/player', { name: 'Alice' });
       assert.strictEqual(r.status, 201);
       assert.match(r.headers.get('set-cookie'), /HttpOnly/);
-      r = await B('POST', '/api/register', { username: 'alice', password: 'whatever1' });
-      assert.strictEqual(r.status, 409);
-      r = await B('POST', '/api/register', { username: 'Bob', password: 'builder' });
+      r = await B('POST', '/api/player', { name: 'Bobb' });
       assert.strictEqual(r.status, 201);
-      r = await C('POST', '/api/login', { username: 'bob', password: 'nope-nope' });
-      assert.strictEqual(r.status, 401);
-      r = await C('POST', '/api/login', { username: 'BOB', password: 'builder' });
+      const bobId = r.body.user.id;
+      r = await B('POST', '/api/player', { name: '  Bob ' }); // same browser: renamed, same player
       assert.strictEqual(r.status, 200);
-      assert.strictEqual(r.body.user.username, 'Bob');
+      assert.deepStrictEqual(r.body.user, { id: bobId, username: 'Bob' });
+      r = await C('POST', '/api/player', { name: 'alice' }); // names need not be unique
+      assert.strictEqual(r.status, 201);
+      assert.strictEqual((await C('POST', '/api/player', { name: 'x' })).status, 400);
       r = await A('GET', '/api/me');
       assert.strictEqual(r.body.user.username, 'Alice');
-      assert.ok(!r.raw.includes('password'));
+      assert.strictEqual((await A('POST', '/api/register', { username: 'a', password: 'b' })).status, 404);
     });
-    await test('API needs a session and JSON', async () => {
+    await test('API needs a player and JSON', async () => {
       const anon = client();
       assert.strictEqual((await anon('POST', '/api/rooms', {})).status, 401);
-      const r = await fetch(base + '/api/login', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'username=a&password=b' });
+      const r = await fetch(base + '/api/player', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'name=abc' });
       assert.strictEqual(r.status, 415);
     });
 
@@ -373,6 +372,7 @@ const throwsStatus = (fn, status) => assert.throws(fn, (e) => e.status === statu
       assert.strictEqual(r.status, 200);
       assert.deepStrictEqual(r.body.room.seats.map((s) => s.username), ['Alice', 'Bob']);
       assert.strictEqual((await B('POST', '/api/rooms/ZZZZ22/join', {})).status, 404);
+      assert.strictEqual((await C('POST', '/api/rooms/' + code + '/join', {})).status, 409); // a second "Alice"
       r = await B('GET', '/api/me');
       assert.strictEqual(r.body.roomCode, code);
     });

@@ -1,21 +1,21 @@
 # Duck Runner — UX & Design Edition
 
 An educational board game about wireframes, UX principles, user research and methodologies.
-Each player has their own account and plays from their own device: one player creates a game and shares its code, and the others join with that code.
+No account needed: each player types a name and plays from their own device. One player creates a game and shares its code, and the others join with that code.
 
 ```
 index.html        page structure, game rules (game-logic script) and UI
 style.css         all the styles (colors, board, modals…)
 icons/            SVG drawings of the special squares
 images/           board picture, and the Duck Runner logo (transparent PNG)
-server.js         web server + JSON API (accounts, rooms)
-server/           accounts.js (passwords, sessions), rooms.js (codes, room actions, timer, chat),
+server.js         web server + JSON API (players, rooms)
+server/           accounts.js (player names, sessions), rooms.js (codes, room actions, timer, chat),
                   stats.js (adaptive questions, end-of-game report),
                   answers.js (the /answers revision page),
                   db.js (PostgreSQL), logic.js (loads the rules from index.html)
 docs/             rules of the board game version: rules.html and the printable duck-runner-rules.pdf
 tests.js          game rule tests
-tests-server.js   account, room and API tests (in-memory database)
+tests-server.js   player, room and API tests (in-memory database)
 .env              database settings: secret, never commit or share it
 ```
 
@@ -44,7 +44,7 @@ Every push to `main` deploys again. On the free plan the server sleeps after 15 
 
 The home page shows the Duck Runner logo with two buttons: **Play** and **Game rules**. The rules screen sums up how to play and links to the **Answers** page (`/answers`): every question with its correct answer and explanation, grouped by theme, with theme filters and a search field. Use it to revise before or after a game.
 
-1. **Create an account** (username and password) or log in. Passwords are stored hashed (scrypt), and sessions last 30 days.
+1. **Type your name** (2 to 20 characters). There is no account and no password: your browser remembers you for 30 days, so you keep your name and your stats. Two players in the same game can't have the same name.
 2. **Create a game.** You get a 6-character code with letters and digits, such as `K7P2XM`. Codes never use 0, O, 1, I or L, so they are easy to read aloud. Give yours to your friends.
 3. The others click **Join a game** and type the code. A game holds up to 6 players.
 4. The host (whoever created the game) clicks **Start the game**.
@@ -61,7 +61,7 @@ The home page shows the Duck Runner logo with two buttons: **Play** and **Game r
 - **Chat and reactions.** Send short messages (200 characters max) from the waiting room or during the game. The reaction buttons (👍 😂 😮 😬 🎉 🦆) also float above your pawn on the other players' boards, and the players waiting during someone else's question can react from the question pop-up.
 - **A personal report at the end of each game.** Your score by theme for this game and for all your games, your strong point, the theme to review, the theme your next games will focus on, and every question you missed, with your answer, the right answer and the explanation.
 
-The server rolls the die, checks the answers and enforces the turns, so nobody can play out of turn. If you reload or close the page, you return to your game when you log in again. If a player leaves during a game, their turns are skipped. If the host leaves, another player becomes the host.
+The server rolls the die, checks the answers and enforces the turns, so nobody can play out of turn. If you reload or close the page, you return to your game when you come back with the same browser. If a player leaves during a game, their turns are skipped. If the host leaves, another player becomes the host.
 
 The game works with the keyboard alone: Tab, Enter and Space work everywhere, and in the question pop-up you can press **A / B / C / D** to answer.
 
@@ -82,7 +82,7 @@ The board goes from START (0) to FINISH (32). When a special square moves your p
 npm test
 ```
 
-This runs `tests.js` (game rules) and `tests-server.js` (accounts, room codes, room actions, and the real HTTP API against an in-memory PostgreSQL, so no Neon access is needed). The server and `tests.js` both read the `<script id="game-logic">` block straight from `index.html`, so the browser, the server and the tests always run the same rules.
+This runs `tests.js` (game rules) and `tests-server.js` (player names, room codes, room actions, and the real HTTP API against an in-memory PostgreSQL, so no Neon access is needed). The server and `tests.js` both read the `<script id="game-logic">` block straight from `index.html`, so the browser, the server and the tests always run the same rules.
 
 ## Edit the questions
 
@@ -119,7 +119,7 @@ Special squares are set in `SPECIAL_CELLS`, just below the questions:
 - `message` can use `{name}`, `{to}` and `{turns}`.
 - Chains of special squares are protected against infinite loops: a square can't trigger twice in the same chain, and a chain has at most `MAX_CHAIN` effects.
 
-The legend under the board is built from `SPECIAL_CELLS`, so it always matches. If you change which squares are special, also update the "How to play" text in `index.html` (it appears on the account, lobby and waiting-room screens), and make sure the board picture shows the same thing.
+The legend under the board is built from `SPECIAL_CELLS`, so it always matches. If you change which squares are special, also update the "How to play" text in `index.html` (it appears on the lobby and waiting-room screens), and make sure the board picture shows the same thing.
 
 ## Change the board picture
 
@@ -130,7 +130,7 @@ The board is the picture `images/board.jpg` (1400 × 1400 pixels). Pawns are dra
 The styles are in `style.css`. `index.html` contains two scripts:
 
 1. **`game-logic`:** the data and the pure rule functions: `computeMove`, `resolveLanding`, `drawCard`, `playRoll`, `answerQuestion`, `advanceTurn` and `ranking`. This script never touches the page; each function takes a state and returns a new one. The server runs this script to decide what happens.
-2. **UI:** the account, lobby and waiting-room screens, plus the board, animations, modals, toasts and history. It sends actions (roll, answer, start, leave) to the server and polls the room every second. The server answers with numbered events, which the UI replays as animations.
+2. **UI:** the lobby (name and game code) and waiting-room screens, plus the board, animations, modals, toasts and history. It sends actions (roll, answer, start, leave) to the server and polls the room every second. The server answers with numbered events, which the UI replays as animations.
 
 On the server, `server/answers.js` builds the `/answers` page from `QUESTIONS`. `server/rooms.js` holds every room action as a pure function, which makes them easy to test. `server/db.js` runs each action inside a transaction that locks the room's row, so when two players click at the same time, the server handles one click and then the other. Rooms that nobody has touched for 7 days are deleted.
 

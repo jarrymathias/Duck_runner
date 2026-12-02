@@ -4,7 +4,7 @@
  *   npm install
  *   npm start            → http://localhost:3000
  *
- * Serves the game page and a small JSON API for accounts and rooms.
+ * Serves the game page and a small JSON API for players and rooms.
  * Settings come from .env (see .env.example).
  */
 const http = require('http');
@@ -79,7 +79,7 @@ function sessionCookie(req, token, maxAgeSeconds) {
   return `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}` + (secure ? '; Secure' : '');
 }
 
-/* ---------------- Brute-force protection on login/register ---------------- */
+/* ---------------- Flood protection on player creation ---------------- */
 // On Render (or with TRUST_PROXY=1) every request comes through a proxy, so the
 // player's address is in X-Forwarded-For rather than on the socket.
 const BEHIND_PROXY = !!(process.env.RENDER || process.env.TRUST_PROXY);
@@ -93,14 +93,11 @@ function hit(key, limit, windowMs) {
   const now = Date.now();
   let a = attempts.get(key);
   if (!a || a.reset < now) { a = { count: 0, reset: now + windowMs }; attempts.set(key, a); }
-  if (++a.count > limit) throw new HttpError(429, 'Too many attempts. Try again in a few minutes.');
+  if (++a.count > limit) throw new HttpError(429, 'Too many requests. Try again in a few minutes.');
   if (attempts.size > 10000) for (const [k, v] of attempts) if (v.reset < now) attempts.delete(k);
 }
-/** Per address, and per account name (X-Forwarded-For can be forged, a name can't be dodged). */
-function rateLimit(req, username) {
-  const win = 10 * 60 * 1000;
-  hit('ip:' + clientIp(req), 30, win);
-  if (typeof username === 'string') hit('user:' + username.toLowerCase(), 15, win);
+function rateLimit(req) {
+  hit('ip:' + clientIp(req), 100, 10 * 60 * 1000);
 }
 
 /* ---------------- Room polling shortcut ----------------
@@ -137,7 +134,7 @@ async function currentUser(req) {
 }
 async function requireUser(req) {
   const user = await currentUser(req);
-  if (!user) throw new HttpError(401, 'Please log in.');
+  if (!user) throw new HttpError(401, 'Please type your name first.');
   return user;
 }
 function codeFrom(raw) {
@@ -188,24 +185,19 @@ async function act(res, code, user, since, chatSince, change) {
 }
 
 const routes = [
-  ['POST', /^\/api\/register$/, async (req, res) => {
-    const { username, password } = await readJson(req);
-    rateLimit(req);
-    const problem = accounts.checkCredentials(username, password);
-    if (problem) throw new HttpError(400, problem);
-    const user = await db.createUser(username, await accounts.hashPassword(password));
-    if (!user) throw new HttpError(409, 'This username is already taken.');
-    await startSession(req, res, user, 201);
-  }],
-
-  ['POST', /^\/api\/login$/, async (req, res) => {
-    const { username, password } = await readJson(req);
-    rateLimit(req, username);
-    const user = typeof username === 'string' && typeof password === 'string' ? await db.findUserByName(username) : null;
-    if (!user || !(await accounts.verifyPassword(password, user.password_hash))) {
-      throw new HttpError(401, 'Wrong username or password.');
+  // No account: the player only gives a name. A new browser gets a new player;
+  // the same browser (session cookie) keeps its player and can change its name.
+  ['POST', /^\/api\/player$/, async (req, res) => {
+    const { name } = await readJson(req);
+    const username = accounts.cleanName(name);
+    if (!username) throw new HttpError(400, accounts.NAME_RULE);
+    const current = await currentUser(req);
+    if (current) {
+      const user = await db.renameUser(current.id, username);
+      if (user) return send(res, 200, { user });
     }
-    await startSession(req, res, user, 200);
+    rateLimit(req); // only new players count: a whole class may share one address
+    await startSession(req, res, await db.createUser(username), 201);
   }],
 
   ['POST', /^\/api\/logout$/, async (req, res) => {

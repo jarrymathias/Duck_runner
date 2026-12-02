@@ -123,7 +123,12 @@ function createRoom(code, user) {
 function joinRoom(input, user) {
   const room = clone(input);
   const seat = seatOf(room, user.id);
+  const sameName = (s) => s.userId !== user.id && !s.left && s.username.toLowerCase() === user.username.toLowerCase();
   if (seat >= 0) {
+    // Back in the waiting room, possibly under a new name.
+    if (room.status === 'lobby' && room.seats[seat].username !== user.username && !room.seats.some(sameName)) {
+      room.seats[seat].username = user.username;
+    }
     if (room.seats[seat].left && room.status === 'lobby') {
       room.seats[seat].left = false;
       push(room, { type: 'lobby', text: `${user.username} is back.` });
@@ -132,6 +137,7 @@ function joinRoom(input, user) {
   }
   if (room.status !== 'lobby') throw new RoomError(409, 'This game has already started.');
   if (room.seats.length >= MAX_PLAYERS) throw new RoomError(409, `This room is full (${MAX_PLAYERS} players max).`);
+  if (room.seats.some(sameName)) throw new RoomError(409, `Someone called ${user.username} is already in this game: pick another name.`);
   room.seats.push({ userId: user.id, username: user.username, left: false });
   push(room, { type: 'lobby', text: `${user.username} joined.` });
   return room;

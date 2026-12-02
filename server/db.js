@@ -36,7 +36,8 @@ async function migrate() {
       password_hash text NOT NULL,
       created_at    timestamptz NOT NULL DEFAULT now()
     )`);
-  await query('CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower ON users (lower(username))');
+  // Players have no account any more: names are not unique, there is no password.
+  await query('DROP INDEX IF EXISTS users_username_lower');
   await query(`
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash text PRIMARY KEY,
@@ -94,22 +95,13 @@ async function gameAnswers(userId, roomCode, gameNo) {
 
 /* ---------------- Users & sessions ---------------- */
 
-/** Returns the new user, or null if the username is taken. */
-async function createUser(username, passwordHash) {
-  try {
-    const { rows } = await query(
-      'INSERT INTO users (username, password_hash) VALUES ($1, $2) RETURNING id, username',
-      [username, passwordHash]);
-    return rows[0];
-  } catch (err) {
-    if (err.code === '23505') return null; // unique_violation
-    throw err;
-  }
+async function createUser(username) {
+  const { rows } = await query(`INSERT INTO users (username, password_hash) VALUES ($1, '') RETURNING id, username`, [username]);
+  return rows[0];
 }
 
-async function findUserByName(username) {
-  const { rows } = await query(
-    'SELECT id, username, password_hash FROM users WHERE lower(username) = lower($1)', [username]);
+async function renameUser(id, username) {
+  const { rows } = await query('UPDATE users SET username = $2 WHERE id = $1 RETURNING id, username', [id, username]);
   return rows[0] || null;
 }
 
@@ -184,6 +176,6 @@ async function cleanup() {
 module.exports = {
   connect, migrate, cleanup, ping,
   insertAnswer, themeStats, gameAnswers,
-  createUser, findUserByName, createSession, userForSession, deleteSession,
+  createUser, renameUser, createSession, userForSession, deleteSession,
   insertRoom, getRoom, currentRoomCode, updateRoom
 };

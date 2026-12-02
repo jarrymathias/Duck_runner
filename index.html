@@ -19,7 +19,6 @@
   </h1>
   <div class="user-box" id="user-box" hidden>
     <span class="user-name" id="user-name"></span>
-    <button type="button" class="btn btn--small btn--ghost" id="logout-btn">Log out</button>
   </div>
 </header>
 
@@ -66,39 +65,18 @@
 
   <p class="card boot-msg" id="boot-screen" role="status" hidden>Connecting to the server…</p>
 
-  <!-- ===================== ACCOUNT SCREEN ===================== -->
-  <section id="auth-screen" hidden aria-labelledby="auth-title">
-    <div class="setup-layout">
-      <button type="button" class="btn btn--small btn--ghost home-back" data-home>← Home</button>
-      <form id="auth-form" class="card" novalidate>
-        <h2 id="auth-title">Log in</h2>
-        <div class="tabs" role="group" aria-label="Account">
-          <button type="button" class="tab" id="tab-login" aria-pressed="true">I have an account</button>
-          <button type="button" class="tab" id="tab-register" aria-pressed="false">Create an account</button>
-        </div>
-        <div class="field">
-          <label for="auth-username">Username</label>
-          <input type="text" id="auth-username" autocomplete="username" maxlength="20" spellcheck="false" required>
-          <p class="field-hint" id="username-hint" hidden>3 to 20 characters: letters, digits, “_”, “-” or “.”. Other players see this name.</p>
-        </div>
-        <div class="field">
-          <label for="auth-password">Password</label>
-          <input type="password" id="auth-password" autocomplete="current-password" maxlength="200" required>
-          <p class="field-hint" id="password-hint" hidden>At least 6 characters.</p>
-        </div>
-        <p class="form-error" id="auth-error" role="alert" hidden></p>
-        <button type="submit" class="btn btn--big" id="auth-submit">Log in</button>
-      </form>
-    </div>
-  </section>
-
   <!-- ===================== LOBBY SCREEN ===================== -->
   <section id="lobby-screen" hidden aria-labelledby="lobby-title">
     <div class="setup-layout">
       <button type="button" class="btn btn--small btn--ghost home-back" data-home>← Home</button>
       <div class="card lobby-card">
         <h2 id="lobby-title">Play with friends</h2>
-        <p>Create a game and share its code, or type the code a friend gave you. Each player plays from their own device, with their own account.</p>
+        <p>Type your name, then create a game and share its code, or type the code a friend gave you. Each player plays from their own device.</p>
+        <div class="field">
+          <label for="player-name">Your name</label>
+          <input type="text" id="player-name" autocomplete="nickname" maxlength="20" spellcheck="false" required>
+          <p class="field-hint">2 to 20 characters. The other players see this name.</p>
+        </div>
         <div class="lobby-actions">
           <section class="lobby-block" aria-labelledby="create-title">
             <h3 id="create-title">New game</h3>
@@ -659,7 +637,7 @@
   const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   const SKIP_ICON = (Object.values(SPECIAL_CELLS).find((s) => s.action.kind === 'skip') || {}).icon || 'icons/typhoon.svg';
   const ABORT = Symbol('abort');
-  const SCREENS = ['home-screen', 'rules-screen', 'boot-screen','auth-screen', 'lobby-screen', 'room-screen', 'game-screen'];
+  const SCREENS = ['home-screen', 'rules-screen', 'boot-screen', 'lobby-screen', 'room-screen', 'game-screen'];
 
   /* ---------------- DOM helpers ---------------- */
   const $ = (id) => document.getElementById(id);
@@ -702,7 +680,6 @@
     cells: [],
     lastFocus: null,
     leaveTimer: null,
-    authMode: 'login'
   };
 
   async function wait(ms, token) {
@@ -890,59 +867,31 @@
   }
 
   /* =================================================================
-     ACCOUNT SCREEN
+     PLAYER NAME (no account: just a name kept in a session cookie)
      ================================================================= */
-  function setAuthMode(mode) {
-    ui.authMode = mode;
-    const reg = mode === 'register';
-    $('tab-login').setAttribute('aria-pressed', String(!reg));
-    $('tab-register').setAttribute('aria-pressed', String(reg));
-    $('auth-title').textContent = reg ? 'Create an account' : 'Log in';
-    $('auth-submit').textContent = reg ? 'Create my account' : 'Log in';
-    $('auth-password').autocomplete = reg ? 'new-password' : 'current-password';
-    $('username-hint').hidden = !reg;
-    $('password-hint').hidden = !reg;
-    showError('auth-error', '');
+  /** Makes sure the server knows us under the name typed in the lobby. */
+  async function ensurePlayer() {
+    const input = $('player-name');
+    const name = input.value.trim().replace(/\s+/g, ' ');
+    if (name.length < 2) { input.focus(); throw new Error('Please type your name (at least 2 characters).'); }
+    if (!me || me.username !== name) me = (await api('POST', '/api/player', { name })).user;
+    localStorage.setItem('goose.name', me.username);
+    $('user-name').textContent = '👤 ' + me.username;
+    $('user-box').hidden = false;
   }
 
-  async function submitAuth(e) {
-    e.preventDefault();
-    const username = $('auth-username').value.trim();
-    const password = $('auth-password').value;
-    if (!username || !password) return showError('auth-error', 'Please type a username and a password.');
-    const btn = $('auth-submit');
-    btn.disabled = true;
-    try {
-      const data = await api('POST', ui.authMode === 'register' ? '/api/register' : '/api/login', { username, password });
-      me = data.user;
-      $('auth-password').value = '';
-      showError('auth-error', '');
-      await afterLogin(null);
-    } catch (err) {
-      showError('auth-error', err.message);
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  async function logout() {
-    stopPolling();
-    try { await api('POST', '/api/logout', {}); } catch { /* we log out locally anyway */ }
-    onLoggedOut();
-  }
+  /** The session is gone (401): back to the lobby, where the name creates a new one. */
   function onLoggedOut() {
     stopPolling();
     ui.token++;
     me = null; room = null; game = null; net.seq = -1; resetChat(); net.queue = []; net.processing = false;
     closeModal($('question-modal'));
     closeModal($('end-modal'));
-    showScreen('auth-screen');
-    setAuthMode('login');
-    $('auth-username').focus();
+    showLobby();
   }
 
-  /** After login (or on page load): resume the game we were in, else show the lobby. */
-  async function afterLogin(serverRoomCode) {
+  /** On page load: resume the game we were in, else show the lobby. */
+  async function resumeOrLobby(serverRoomCode) {
     const code = serverRoomCode || localStorage.getItem('goose.room');
     if (code) {
       try {
@@ -962,7 +911,9 @@
   function showLobby() {
     showScreen('lobby-screen');
     showError('lobby-error', '');
-    $('create-btn').focus();
+    const input = $('player-name');
+    if (!input.value) input.value = (me && me.username) || localStorage.getItem('goose.name') || '';
+    (input.value ? $('create-btn') : input).focus();
   }
 
   /** Same rule as the server: uppercase, no spaces/dashes, 6 allowed characters. */
@@ -975,12 +926,13 @@
     showError('lobby-error', '');
     $('create-btn').disabled = $('join-btn').disabled = true;
     try {
+      await ensurePlayer();
       const data = await request();
       net.seq = -1; resetChat();
       ingest(data);
       startPolling();
     } catch (err) {
-      if (err.status === 401) return onLoggedOut();
+      if (err.status === 401) me = null; // session gone: the next try makes a new player
       showError('lobby-error', err.message);
     } finally {
       $('create-btn').disabled = $('join-btn').disabled = false;
@@ -1010,7 +962,6 @@
     closeModal($('question-modal'));
     closeModal($('end-modal'));
     resetLeaveButton();
-    if (!me) return onLoggedOut();
     showLobby();
     if (message) showError('lobby-error', message);
   }
@@ -1812,10 +1763,6 @@
   /* =================================================================
      WIRING
      ================================================================= */
-  $('tab-login').addEventListener('click', () => setAuthMode('login'));
-  $('tab-register').addEventListener('click', () => setAuthMode('register'));
-  $('auth-form').addEventListener('submit', submitAuth);
-  $('logout-btn').addEventListener('click', logout);
   $('create-btn').addEventListener('click', () => enterRoom(() => api('POST', '/api/rooms', {})));
   $('join-form').addEventListener('submit', submitJoin);
   $('join-code').addEventListener('input', (e) => {
@@ -1861,12 +1808,11 @@
       $('boot-screen').textContent = 'Online play needs the server: run "npm start" and open http://localhost:3000.';
       return;
     }
-    setAuthMode('login');
     try {
       const data = await api('GET', '/api/me');
-      if (!data.user) { showScreen('auth-screen'); $('auth-username').focus(); return; }
       me = data.user;
-      await afterLogin(data.roomCode);
+      if (!me) return showLobby();
+      await resumeOrLobby(data.roomCode);
     } catch (err) {
       // 404 on /api/me: the page comes from another server (e.g. Live Server), not server.js.
       $('boot-screen').textContent = err.status === 404

@@ -2,7 +2,7 @@
   "name": "duck-runner",
   "version": "2.0.0",
   "private": true,
-  "description": "Duck Runner — UX & Design Edition, playable online with accounts and room codes.",
+  "description": "Duck Runner — UX & Design Edition, playable online with room codes, no account needed.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
